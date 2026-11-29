@@ -111,6 +111,9 @@ tr:last-child td{border-bottom:none}
 .line .x{width:40px;height:40px;border:none;border-radius:10px;background:var(--surface2);color:var(--dim);font-size:1rem;cursor:pointer}
 .line input{min-height:44px;text-align:right}
 .line .picker input{text-align:left}
+.line .lprice{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin-top:-2px}
+.line .lprice input{width:120px;min-height:40px;flex:none}
+.line .lprice .sub{white-space:nowrap}
 .item.zero .q b{color:var(--faint)}
 .picker{position:static;min-width:0}
 .sugg{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:var(--surface);border:1px solid var(--line2);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);max-height:320px;overflow-y:auto}
@@ -235,6 +238,9 @@ const UNITS={u:['pièce','pièces','Pièce / unité'],sac:['sac','sacs','Sac'],t
   seau:['seau','seaux','Seau'],bid:['bidon','bidons','Bidon'],cart:['cartouche','cartouches','Cartouche'],pr:['paire','paires','Paire'],bot:['botte','bottes','Botte'],lot:['lot','lots','Lot']};
 const uLab=(u,q)=>{const x=UNITS[u]||[u||'',u||''];return Math.abs(+q||0)>=2?x[1]:x[0];};
 const fmtQU=(q,u)=>fmtQ(q)+' '+uLab(u,q);
+const r2=x=>Math.round(x*100)/100;
+const fmtEur=v=>(+v||0).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const PRICED=t=>t==='in'||t==='dir';   // achats (dans le stock ou livrés sur chantier) : prix HT facultatif « pr » = prix total de la ligne
 
 /* types de mouvement : [libellé, couleur] */
 const MT={in:['Entrée','ok'],dir:['Livraison chantier','acc'],ret:['Retour chantier','ok'],out:['Sortie chantier','warn'],tr:['Transfert','neu'],loss:['Perte / casse','bad'],adj:['Inventaire','neu']};
@@ -1106,7 +1112,7 @@ function dashHTML(){
   ${A.length?`<div class="card" style="padding:4px 14px"><div class="grp" style="margin:10px 0 2px"><span>⚠️ À recommander</span><a href="#" onclick="event.preventDefault();S.tab='plus';S.view='alerts';render()" style="color:var(--acc);text-transform:none;letter-spacing:0">Tout voir</a></div>
     ${A.slice(0,4).map(it=>`<div class="kv" style="cursor:pointer" onclick="openItem('${it.id}')"><span>${esc(it.n)}</span><b style="color:var(--${qTot(it.id)<=0?'bad':'warn'});white-space:nowrap">${fmtQU(qTot(it.id),it.u)}</b></div>`).join('')}</div>`:''}
   <h2>Catégories</h2>
-  <div class="cats">${CATS.map(c=>{const n=catCount(c.id);return `<div class="cat" onclick="openCat('${c.id}')"><span class="e">${c.e}</span><div><b>${esc(c.n)}</b><div class="sub">${n?n+' en stock':'—'}</div></div></div>`;}).join('')}</div>
+  <div class="cats">${CATS.filter(c=>DB.items.some(it=>it.c===c.id&&!it.del)).map(c=>{const n=catCount(c.id);return `<div class="cat" onclick="openCat('${c.id}')"><span class="e">${c.e}</span><div><b>${esc(c.n)}</b><div class="sub">${n?n+' en stock':'—'}</div></div></div>`;}).join('')}</div>
   ${GROUPS.length?`<h2>Derniers mouvements</h2>${GROUPS.slice(0,4).map(G=>groupHTML(G,false)).join('')}<button class="btn sec" onclick="S.tab='plus';S.view='hist';render();scrollTo(0,0)">Tout l'historique</button>`:
     `<div class="card" style="margin-top:18px"><h3>Pour commencer</h3><ol class="steps"><li>Allez dans <b>Entrée</b> et saisissez ce que vous avez déjà au dépôt et dans le camion (ou faites un <b>Inventaire</b> dans Plus).</li><li>À chaque achat : <b>Entrée</b>. À chaque fois que vous prenez du matériel : <b>Sortie</b>.</li><li>Cherchez ici n'importe quel article pour savoir s'il en reste et où.</li></ol></div>`}`;
 }
@@ -1119,15 +1125,29 @@ function whereTxt(o){const L=id=>esc(LOC[id]?.n||'—'),C=id=>esc(CH[id]?.n||'ch
   case 'loss':return L(o.fr)+(o.no?' · '+esc(o.no):'');case 'adj':return 'Inventaire · '+L(o.to);}return '';}
 function groupHTML(G,full){
   const [lab,cls]=MT[G.t]||['?','neu'];const L=full?G.lines:G.lines.slice(0,3);
+  const live=G.lines.filter(m=>!m.del),tot=live.reduce((s,m)=>s+(m.pr||0),0),np=live.filter(m=>m.pr>0).length;
   return `<div class="card flat" style="padding:12px 14px;${G.del?'opacity:.55':''}"><div class="row" style="justify-content:space-between;align-items:flex-start"><div class="grow">
     <div class="row" style="gap:6px;flex-wrap:wrap"><span class="pill ${cls}">${lab}</span>${G.del?'<span class="pill bad">Annulé</span>':''}<span class="sub">${fmtDate(G.d)}</span></div>
     <div style="font-weight:700;font-size:.9rem;margin-top:6px">${whereTxt(G)}</div></div>
-    ${full&&!G.del?`<button class="btn ghost sm" onclick="undoAsk('${G.g}')">Annuler</button>`:''}</div>
-    <div style="margin-top:6px">${L.map(m=>`<div class="row small" style="justify-content:space-between;padding:3px 0;${G.del?'text-decoration:line-through':''}"><span class="grow" style="color:var(--dim)">${esc(ITEM[m.i]?.n||'Article supprimé')}</span><b style="white-space:nowrap">${sign(G.t,m.q)}${fmtQU(Math.abs(m.q),ITEM[m.i]?.u)}</b></div>`).join('')}
-    ${!full&&G.lines.length>3?`<div class="sub">+ ${G.lines.length-3} autre(s)</div>`:''}</div>
+    ${full&&!G.del?`<div class="row" style="gap:2px;flex-wrap:wrap;justify-content:flex-end">${PRICED(G.t)?`<button class="btn ghost sm" onclick="priceAsk('${G.g}')">${np?'€ Prix':'＋ Prix'}</button>`:''}<button class="btn ghost sm" onclick="undoAsk('${G.g}')">Annuler</button></div>`:''}</div>
+    <div style="margin-top:6px">${L.map(m=>`<div class="row small" style="justify-content:space-between;padding:3px 0;${G.del?'text-decoration:line-through':''}"><span class="grow" style="color:var(--dim)">${esc(ITEM[m.i]?.n||'Article supprimé')}</span>${m.pr>0?`<span class="sub" style="white-space:nowrap">${fmtEur(m.pr)}</span>`:''}<b style="white-space:nowrap">${sign(G.t,m.q)}${fmtQU(Math.abs(m.q),ITEM[m.i]?.u)}</b></div>`).join('')}
+    ${!full&&G.lines.length>3?`<div class="sub">+ ${G.lines.length-3} autre(s)</div>`:''}
+    ${np&&!G.del?`<div class="row small" style="justify-content:flex-end;margin-top:4px;padding-top:4px;border-top:1px solid var(--line)"><span class="sub">Total HT${np<live.length?' (prix partiels)':''}</span><b>${fmtEur(tot)}</b></div>`:''}</div>
     ${G.ref?`<div class="sub" style="margin-top:4px">Bon n° ${esc(G.ref)}</div>`:''}${G.no&&G.t!=='loss'?`<div class="sub" style="margin-top:2px">📝 ${esc(G.no)}</div>`:''}</div>`;
 }
 function undoGroup(g){const now=Date.now();DB.moves.forEach(m=>{if(m.g===g&&!m.del){m.del=true;m.up=now;}});commit();render();toast('Mouvement annulé — les quantités sont rétablies');}
+function priceAsk(g){
+  const ms=DB.moves.filter(m=>m.g===g&&!m.del);if(!ms.length)return;
+  Modal.open(`<h2 style="margin-top:0">Prix d'achat</h2><p class="muted">${whereTxt(ms[0])} · ${fmtDate(ms[0].d)}<br>Indiquez le prix <b>HT payé pour la quantité reçue</b> (laissez vide si inconnu).</p>
+  ${ms.map(m=>{const it=ITEM[m.i]||{};return `<label>${esc(it.n||'Article supprimé')} <span style="font-weight:400">(${fmtQU(m.q,it.u)})</span></label><div class="row" style="gap:8px"><input id="pa-${m.id}" inputmode="decimal" placeholder="Prix HT" value="${m.pr>0?String(m.pr).replace('.',','):''}"><span class="sub">€</span></div>`;}).join('')}
+  <div class="btns" style="margin-top:16px"><button class="btn sec" onclick="Modal.close()">Annuler</button><button class="btn" onclick="savePrices('${g}')">Enregistrer</button></div>`);
+}
+function savePrices(g){
+  const ms=DB.moves.filter(m=>m.g===g&&!m.del),now=Date.now(),vals={};
+  for(const m of ms){const v=String($('pa-'+m.id).value||'').trim();if(!v){vals[m.id]=null;continue;}const p=parseQ(v);if(!(p>=0))return toast(`Prix invalide pour « ${ITEM[m.i]?.n||''} »`);vals[m.id]=r2(p)||null;}
+  let n=0;ms.forEach(m=>{const p=vals[m.id];if((m.pr||null)!==p){if(p)m.pr=p;else delete m.pr;m.up=now;n++;}});
+  Modal.close();if(n){commit();render();toast('Prix enregistrés ✓');}
+}
 function undoAsk(g){ask('Annuler ce mouvement ?','Les quantités reviendront comme avant. Le mouvement reste visible dans l\'historique, marqué « Annulé ».','Annuler le mouvement',()=>undoGroup(g),true);}
 
 /* ---------- fiche article ---------- */
@@ -1138,11 +1158,21 @@ function openItem(id){
   <div class="row" style="margin:14px 0 8px;align-items:baseline;gap:8px;flex-wrap:wrap"><span style="font-size:2.1rem;font-weight:800;${tot<0?'color:var(--bad)':''}">${fmtQ(tot)}</span><span class="muted">${uLab(it.u,tot)} au total</span>${pill(stat(it))}</div>
   ${Object.keys(per).length?`<div class="card flat" style="padding:2px 14px">${Object.entries(per).map(([l,q])=>`<div class="kv"><span>${LT[LOC[l]?.ty||'autre']?.[1]||''} ${esc(LOC[l]?.n||'?')}</span><b${q<0?' style="color:var(--bad)"':''}>${fmtQU(q,it.u)}</b></div>`).join('')}</div>`:'<p class="muted">Aucun stock enregistré pour cet article.</p>'}
   <div class="sub" style="margin-top:6px">Seuil d'alerte : <b>${it.min?fmtQU(it.min,it.u):'non défini'}</b> · <a href="#" style="color:var(--acc)" onclick="event.preventDefault();editItem('${id}')">modifier</a>${it.note?`<br>📝 ${esc(it.note)}`:''}</div>
+  ${priceHTML(id)}
   <div class="btns" style="margin-top:14px"><button class="btn" onclick="quick('in','${id}')">＋ Entrée</button><button class="btn" onclick="quick('out','${id}')">− Sortie</button>
     <button class="btn sec" onclick="quick('tr','${id}')">⇄ Déplacer</button><button class="btn sec" onclick="countItem('${id}')">✎ Corriger</button></div>
-  ${mv.length?`<h3 style="margin:20px 0 4px">Derniers mouvements</h3>${mv.map(m=>`<div class="kv"><span><span class="pill ${MT[m.t][1]}">${MT[m.t][0]}</span> <span class="sub">${fmtDate(m.d)} · ${whereTxt(m)}</span></span><b style="white-space:nowrap">${sign(m.t,m.q)}${fmtQ(Math.abs(m.q))}</b></div>`).join('')}`:''}
-  <div class="btns" style="margin-top:16px"><button class="btn sec" onclick="editItem('${id}')">Modifier l'article</button><button class="btn sec" onclick="toggleHide('${id}');openItem('${id}')">${it.hid?'Ré-afficher':'Masquer du catalogue'}</button></div>`);
+  ${mv.length?`<h3 style="margin:20px 0 4px">Derniers mouvements</h3>${mv.map(m=>`<div class="kv"><span><span class="pill ${MT[m.t][1]}">${MT[m.t][0]}</span> <span class="sub">${fmtDate(m.d)} · ${whereTxt(m)}${m.pr>0?' · '+fmtEur(m.pr):''}</span></span><b style="white-space:nowrap">${sign(m.t,m.q)}${fmtQ(Math.abs(m.q))}</b></div>`).join('')}`:''}
+  <div class="btns" style="margin-top:16px"><button class="btn sec" onclick="editItem('${id}')">Modifier l'article</button><button class="btn sec" onclick="toggleHide('${id}');openItem('${id}')">${it.hid?'Ré-afficher':'Masquer du catalogue'}</button></div>
+  <button class="btn ghost" style="color:var(--bad);margin-top:6px" onclick="delItem('${id}')">🗑 Supprimer l'article</button>`);
 }
+function priceStats(id){let q=0,p=0,n=0;const per={};
+  for(const m of DB.moves){if(m.i!==id||m.del||!PRICED(m.t)||!(m.pr>0)||!(m.q>0))continue;q+=m.q;p+=m.pr;n++;
+    if(m.sup){const s=per[m.sup];if(!s||(m.d||'')>(s.d||'')||((m.d||'')===(s.d||'')&&m.ts>s.ts))per[m.sup]=m;}}
+  return n?{avg:p/q,n,last:lastPrice(id),per}:null;}
+function priceHTML(id){const it=ITEM[id],P=priceStats(id);if(!P)return '';const u=esc(uLab(it.u,1)),L=P.last;const sups=Object.values(P.per);
+  return `<div class="card flat" style="padding:8px 14px;margin-top:10px"><div class="kv"><span>💶 Dernier prix HT<br><span class="sub">${fmtDate(L.d)}${L.sup?' · '+esc(L.sup):''} · ${fmtQU(L.q,it.u)} pour ${fmtEur(L.pr)}</span></span><b style="white-space:nowrap">${fmtEur(L.pr/L.q)} / ${u}</b></div>
+  ${P.n>1?`<div class="kv"><span>Prix moyen payé<br><span class="sub">sur ${P.n} achats</span></span><b style="white-space:nowrap">${fmtEur(P.avg)} / ${u}</b></div>`:''}
+  ${sups.length>1?sups.sort((a,b)=>a.pr/a.q-b.pr/b.q).map(m=>`<div class="kv"><span class="sub">${esc(m.sup)} (${fmtDate(m.d)})</span><span class="sub" style="white-space:nowrap">${fmtEur(m.pr/m.q)} / ${u}</span></div>`).join(''):''}</div>`;}
 function quick(mode,id){
   Modal.close();
   if(mode==='in'){S.fin=S.fin||newFin();addItemLine('in',id,true);S.tab='in';}
@@ -1180,7 +1210,7 @@ function editItem(id,preset,cb){
   <div class="grid2"><div><label>Unité de comptage</label><select id="ei-u">${Object.entries(UNITS).map(([k,v])=>`<option value="${k}" ${k===it.u?'selected':''}>${v[2]}</option>`).join('')}</select></div>
   <div><label>Seuil d'alerte (option)</label><input id="ei-min" inputmode="decimal" value="${it.min?fmtQ(it.min):''}" placeholder="Ex. 10"></div></div>
   <label>Note / référence (option)</label><input id="ei-note" value="${esc(it.note||'')}" placeholder="Fournisseur habituel, couleur, réf…">
-  ${id&&!DB.moves.some(m=>m.i===id)&&id[0]==='u'?`<button class="btn danger" onclick="delItem('${id}')">Supprimer cet article</button>`:''}
+  ${id?`<button class="btn danger" onclick="delItem('${id}')">🗑 Supprimer cet article</button>`:''}
   <div class="btns" style="margin-top:16px"><button class="btn sec" onclick="Modal.close()">Annuler</button><button class="btn" onclick="saveItem(${id?`'${id}'`:'null'})">Enregistrer</button></div>`);
   eiSubs();if(!id)setTimeout(()=>{const e=$('ei-n');if(e&&!e.value)e.focus();},50);
 }
@@ -1194,7 +1224,25 @@ function saveItem(id){
   commit();Modal.close();const cb=ITEM_CB;ITEM_CB=null;
   if(cb)cb(it.id);else{render();toast(id?'Article modifié ✓':'Article créé ✓');}
 }
-function delItem(id){ask('Supprimer cet article ?','Il disparaîtra du catalogue.','Supprimer',()=>{const it=ITEM[id];it.del=true;it.up=Date.now();commit();render();toast('Article supprimé');},true);}
+/* suppression : l'article reste dans les données (marqué supprimé) pour que l'historique garde son nom
+   et qu'on puisse le restaurer ; s'il reste du stock, il est remis à 0 par une correction visible */
+function delItem(id){
+  const it=ITEM[id];if(!it||it.del)return;const per=Object.entries(STOCK[id]||{}).filter(([,q])=>q!==0);
+  const doIt=()=>{const ts=Date.now(),g=per.length?uid():null;
+    per.forEach(([l,q])=>DB.moves.push({id:uid(),g,ts,d:today(),t:'adj',i:id,q:r3(-q),to:l,no:'Article supprimé',up:ts}));
+    it.del=true;it.up=ts;commit();Modal.close();render();
+    toast(`« ${it.n} » supprimé`,'Annuler',()=>{const t=Date.now();if(g)DB.moves.forEach(m=>{if(m.g===g&&!m.del){m.del=true;m.up=t;}});it.del=false;it.up=t;commit();render();toast('Article restauré ✓');});};
+  if(!per.length)return doIt();
+  ask('Supprimer cet article ?',`Il reste <b>${fmtQU(qTot(id),it.u)}</b> de « ${esc(it.n)} » en stock. Ce stock sera remis à 0 (une correction apparaîtra dans l'historique).<br><br>Vous pourrez le restaurer dans Plus › Articles & catalogue › Articles supprimés.`,'Supprimer',doIt,true);
+}
+function restoreItems(ids){const t=Date.now();ids.forEach(id=>{const it=ITEM[id];if(it&&it.del){it.del=false;it.up=t;}});commit();render();toast(ids.length>1?ids.length+' articles restaurés ✓':'Article restauré ✓');}
+function delMany(list,what){
+  const ok=list.filter(i=>!i.del&&!STOCK[i.id]),kept=list.filter(i=>!i.del).length-ok.length;
+  if(!ok.length)return toast(kept?'Ces articles ont du stock : supprimez-les un par un':'Rien à supprimer');
+  ask(`Supprimer ${ok.length} article${ok.length>1?'s':''} ?`,`${esc(what)}${kept?`<br>${kept} article(s) qui ont encore du stock sont conservés.`:''}<br><br>Vous pourrez les restaurer dans « Articles supprimés ».`,'Supprimer',()=>{
+    const now=Date.now();ok.forEach(i=>{i.del=true;i.up=now;});commit();render();
+    toast(`${ok.length} article${ok.length>1?'s':''} supprimé${ok.length>1?'s':''}`,'Annuler',()=>restoreItems(ok.map(i=>i.id)));},true);
+}
 
 /* ---------- sélecteur d'article en fenêtre ---------- */
 let PICK_CB=null;
@@ -1231,8 +1279,17 @@ function linesHTML(f,kind){
     return `<div class="line">${it?`<button class="pick" onclick="lineClear('${kind}',${k})" title="Changer d'article"><span class="nm">${esc(it.n)}</span><span class="sub">${lineInfo(f,kind,it)}</span></button>`
       :`<div class="picker"><input id="ls-${k}" placeholder="Rechercher un article…" autocomplete="off" autocorrect="off" spellcheck="false" oninput="lineSearch('${kind}',${k},this.value)" onfocus="lineSearch('${kind}',${k},this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();linePickFirst('${kind}',${k})}"><div class="sugg" id="sg-${k}" style="display:none"></div></div>`}
       <div><input id="lq-${k}" inputmode="decimal" placeholder="Qté" value="${esc(l.q)}" oninput="lineQty('${kind}',${k},this.value)"><div class="sub" id="lu-${k}" style="text-align:center;margin-top:2px">${it?uLab(it.u,parseQ(l.q)||0):''}</div></div>
-      <button class="x" onclick="lineDel('${kind}',${k})" aria-label="Retirer la ligne">✕</button></div>`;}).join('');
+      <button class="x" onclick="lineDel('${kind}',${k})" aria-label="Retirer la ligne">✕</button>
+      ${kind==='in'&&f.mode==='buy'&&it?`<div class="lprice"><span class="sub">Prix HT</span><input id="lp-${k}" inputmode="decimal" placeholder="facultatif" value="${esc(l.p||'')}" oninput="linePrice(${k},this.value)"><span class="sub">€</span><span class="sub grow" id="lpu-${k}" style="text-align:right;white-space:normal">${unitPriceTxt(l,it)}</span></div>`:''}</div>`;}).join('');
 }
+/* prix : on saisit le total payé pour la ligne, l'appli calcule le prix à l'unité */
+function lastPrice(id){let b=null;for(const m of DB.moves){if(m.i===id&&!m.del&&PRICED(m.t)&&m.pr>0&&m.q>0&&(!b||(m.d||'')>(b.d||'')||((m.d||'')===(b.d||'')&&m.ts>b.ts)))b=m;}return b;}
+function unitPriceTxt(l,it){const p=parseQ(l.p),q=parseQ(l.q);
+  if(p>0&&q>0)return 'soit <b>'+fmtEur(p/q)+'</b> / '+esc(uLab(it.u,1));
+  const lp=lastPrice(it.id);return lp?'dernier : '+fmtEur(lp.pr/lp.q)+' / '+esc(uLab(it.u,1)):'';}
+function inTotalTxt(){const f=S.fin;if(!f||f.mode!=='buy')return '';let t=0,n=0;f.lines.forEach(l=>{const p=parseQ(l.p);if(l.i&&p>0){t+=p;n++;}});
+  return n?`Total HT : <b>${fmtEur(t)}</b>${n<f.lines.filter(l=>l.i).length?' <span class="sub">(prix manquant sur certaines lignes)</span>':''}`:'';}
+function linePrice(k,v){const f=S.fin;f.lines[k].p=v;const it=ITEM[f.lines[k].i];const e=$('lpu-'+k);if(e&&it)e.innerHTML=unitPriceTxt(f.lines[k],it);const t=$('in-total');if(t)t.innerHTML=inTotalTxt();}
 let LSUG={};
 function lineSearch(kind,k,v){
   const f=FORM(kind),box=$('sg-'+k);if(!box)return;const pool=DB.items.filter(i=>!i.del);let res;
@@ -1249,6 +1306,7 @@ function newItemFromLine(kind,k){const v=($('ls-'+k)||{}).value||'';editItem(nul
 function lineClear(kind,k){FORM(kind).lines[k].i=null;render();const e=$('ls-'+k);if(e)e.focus();}
 function lineDel(kind,k){const f=FORM(kind);if(f.lines.length<=1)f.lines=[{i:null,q:''}];else f.lines.splice(k,1);if(kind==='out')f.force=false;render();}
 function lineQty(kind,k,v){const f=FORM(kind);f.lines[k].q=v;const it=ITEM[f.lines[k].i];const u=$('lu-'+k);if(u&&it)u.textContent=uLab(it.u,parseQ(v)||0);
+  if(kind==='in'&&it){const e=$('lpu-'+k);if(e)e.innerHTML=unitPriceTxt(f.lines[k],it);}
   if(kind==='out'&&f.force){f.force=false;const w=$('warn-out');if(w)w.remove();}const b=$('sub-'+kind);if(b)b.textContent=submitLabel(kind);}
 function addLine(kind){const f=FORM(kind);f.lines.push({i:null,q:''});render();const e=$('ls-'+(f.lines.length-1));if(e)e.focus();}
 function submitLabel(kind){const f=FORM(kind);const n=f.lines.filter(l=>l.i).length;const s=n>1?` (${n} articles)`:'';
@@ -1274,6 +1332,7 @@ function inHTML(){
   <h2>Articles</h2>${freqChips('in')}
   <div class="card" style="padding:4px 14px 10px">${linesHTML(f,'in')}<button class="btn ghost" style="margin-top:4px" onclick="addLine('in')">＋ Ajouter un article</button></div>
   <label>Note (facultatif)</label><textarea oninput="S.fin.note=this.value" placeholder="Ex. palette consignée, livraison incomplète…">${esc(f.note)}</textarea>
+  ${f.mode==='buy'?`<div id="in-total" style="margin:12px 2px 0;text-align:right">${inTotalTxt()}</div>`:''}
   <button class="btn" id="sub-in" onclick="submitIn()">${submitLabel('in')}</button>
   <button class="btn ghost" onclick="S.fin=newFin();render()">Vider le formulaire</button>`;
 }
@@ -1282,8 +1341,10 @@ function submitIn(){
   const t=f.mode==='ret'?'ret':(f.direct?'dir':'in');
   if((t==='ret'||t==='dir')&&!f.ch)return toast(t==='ret'?"Choisissez le chantier d'où revient le matériel":'Choisissez le chantier');
   if(t!=='dir'&&!LOC[f.to])return toast('Choisissez un emplacement');
+  const pr=l=>{if(t==='ret'||!String(l.p??'').trim())return null;const p=parseQ(l.p);return p>=0?r2(p):NaN;};
+  for(const l of L)if(isNaN(pr(l)))return toast(`Prix invalide pour « ${ITEM[l.i].n} »`);
   const g=uid(),ts=Date.now(),sup=t==='ret'?'':f.sup.trim();
-  L.forEach(l=>DB.moves.push(clean({id:uid(),g,ts,d:f.d||today(),t,i:l.i,q:r3(parseQ(l.q)),to:t==='dir'?null:f.to,ch:t==='in'?null:f.ch,sup,ref:f.ref.trim(),no:f.note.trim(),up:ts})));
+  L.forEach(l=>DB.moves.push(clean({id:uid(),g,ts,d:f.d||today(),t,i:l.i,q:r3(parseQ(l.q)),pr:pr(l)||null,to:t==='dir'?null:f.to,ch:t==='in'?null:f.ch,sup,ref:f.ref.trim(),no:f.note.trim(),up:ts})));
   if(sup&&!DB.sups.includes(sup))DB.sups.push(sup);
   commit();S.fin=Object.assign(newFin(),{mode:f.mode,direct:f.direct,to:f.to,ch:f.ch,d:f.d});render();scrollTo(0,0);
   toast(`✓ Enregistré · ${L.length} article${L.length>1?'s':''}`,'Annuler',()=>undoGroup(g));
@@ -1587,7 +1648,7 @@ document.addEventListener('focusout',()=>setTimeout(applyPending,400));
 const dayOf=ts=>{const d=new Date(ts);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
 const VIEWS={sync:syncHTML,hist:histHTML,inv:invHTML,alerts:alertsHTML,thr:thrHTML,locs:locsHTML,items:itemsHTML,backup:backupHTML,security:secHTML,export:exportHTML,settings:settingsHTML,help:helpHTML};
 function plusHTML(){
-  const v=S.view;if(v&&VIEWS[v])return `<button class="back" onclick="S.view=${v==='thr'?"'alerts'":'null'};render()">← ${v==='thr'?'Alertes':'Plus'}</button>`+VIEWS[v]();
+  const v=S.view;if(v&&VIEWS[v])return (v==='items'&&S.icat?'':`<button class="back" onclick="S.view=${v==='thr'?"'alerts'":'null'};render()">← ${v==='thr'?'Alertes':'Plus'}</button>`)+VIEWS[v]();
   const nA=alertItems().length,nItems=DB.items.filter(i=>!i.del&&!i.hid).length;
   const mi=(id,e,t,s,warn)=>`<div class="mi" onclick="S.view='${id}';render();scrollTo(0,0)"><span class="e">${e}</span><div class="grow"><b>${t}</b>${s?`<div class="sub"${warn?' style="color:var(--warn)"':''}>${s}</div>`:''}</div><span style="color:var(--faint)">›</span></div>`;
   return `<h1>Plus</h1>
@@ -1605,7 +1666,7 @@ function plusHTML(){
    ${mi('settings','⚙️','Réglages','Entreprise, apparence, installation')}
    ${mi('help','❓',"Mode d'emploi",'')}</div>
   <button class="btn sec" onclick="lock()">${IC.lock} Verrouiller maintenant</button>
-  <p class="sub" style="text-align:center;margin-top:14px">Stock Chantier v1 · données chiffrées sur cet appareil</p>`;
+  <p class="sub" style="text-align:center;margin-top:14px">Stock Chantier v2.1 · données chiffrées sur cet appareil</p>`;
 }
 
 /* ---------- historique ---------- */
@@ -1701,19 +1762,33 @@ function archLoc(id,a){if(a&&activeLocs().length<=1)return toast('Gardez au moin
 /* ---------- catalogue ---------- */
 let ICSUBS=[];
 function itemsHTML(){
+  if(S.icat==='__del')return itemsDelHTML();
   if(S.icat&&CAT[S.icat])return itemsCatHTML();
-  const all=DB.items.filter(i=>!i.del),nh=all.filter(i=>i.hid).length,nu=all.filter(i=>i.id[0]==='u').length;
-  return `<h1>Articles & catalogue</h1><p class="muted" style="margin-top:4px">${all.length} articles dont ${nu} créé(s) par vous${nh?`, ${nh} masqué(s)`:''}. Masquez ce que vous n'utilisez jamais (ex. ardoises) pour une recherche plus rapide.</p>
+  const all=DB.items.filter(i=>!i.del),nh=all.filter(i=>i.hid).length,nu=all.filter(i=>i.id[0]==='u').length,nd=DB.items.length-all.length;
+  return `<h1>Articles & catalogue</h1><p class="muted" style="margin-top:4px">${all.length} articles dont ${nu} créé(s) par vous${nh?`, ${nh} masqué(s)`:''}. Supprimez ce que vous n'utilisez jamais (ex. ardoises) : la recherche ne montrera plus que votre matériel. Ouvrez une catégorie pour supprimer une famille entière d'un coup.</p>
   <button class="btn" onclick="editItem(null)">＋ Créer un article</button>
-  <div class="cats" style="margin-top:14px">${CATS.map(c=>{const its=all.filter(i=>i.c===c.id),h=its.filter(i=>i.hid).length;return `<div class="cat" onclick="S.icat='${c.id}';render();scrollTo(0,0)"><span class="e">${c.e}</span><div><b>${esc(c.n)}</b><div class="sub">${its.length} articles${h?' · '+h+' masqués':''}</div></div></div>`;}).join('')}</div>`;
+  <div class="cats" style="margin-top:14px">${CATS.map(c=>{const its=all.filter(i=>i.c===c.id),h=its.filter(i=>i.hid).length;return `<div class="cat" onclick="S.icat='${c.id}';render();scrollTo(0,0)"><span class="e">${c.e}</span><div><b>${esc(c.n)}</b><div class="sub">${its.length} article${its.length>1?'s':''}${h?' · '+h+' masqués':''}</div></div></div>`;}).join('')}</div>
+  ${nd?`<div class="card menu" style="padding:0;margin-top:14px"><div class="mi" onclick="S.icat='__del';render();scrollTo(0,0)"><span class="e">🗑</span><div class="grow"><b>Articles supprimés</b><div class="sub">${nd} article${nd>1?'s':''} · touchez pour en restaurer</div></div><span style="color:var(--faint)">›</span></div></div>`:''}`;
 }
 function itemsCatHTML(){
-  const c=CAT[S.icat];ICSUBS=subsOf(c.id);
+  const c=CAT[S.icat];ICSUBS=subsOf(c.id);const its0=DB.items.filter(i=>!i.del&&i.c===c.id);
+  const lk='color:var(--acc);text-transform:none;letter-spacing:0';
   return `<button class="back" style="margin-top:-6px" onclick="S.icat=null;render()">← Catalogue</button><h1>${c.e} ${esc(c.n)}</h1>
   <button class="btn sec" onclick="editItem(null,{c:'${c.id}'})">＋ Ajouter un article ici</button>
-  ${ICSUBS.map((s,si)=>{const its=DB.items.filter(i=>!i.del&&i.c===c.id&&i.s===s);if(!its.length)return '';const allHid=its.every(i=>i.hid);
-   return `<div class="grp"><span>${esc(s)}</span><a href="#" style="color:var(--acc);text-transform:none;letter-spacing:0" onclick="event.preventDefault();hideSub(${si},${!allHid})">${allHid?'Tout afficher':'Tout masquer'}</a></div>
-   <div class="card" style="padding:0 14px">${its.map(it=>{const q=qTot(it.id);return `<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line);${it.hid?'opacity:.45':''}"><div class="grow" style="cursor:pointer" onclick="editItem('${it.id}')"><div style="font-weight:600;font-size:.9rem">${esc(it.n)}</div><div class="sub">${UNITS[it.u]?.[2]||esc(it.u)}${it.min?' · seuil '+fmtQ(it.min):''}${q?' · stock '+fmtQ(q):''}</div></div><button class="btn ghost sm" onclick="toggleHide('${it.id}')">${it.hid?'Afficher':'Masquer'}</button></div>`;}).join('')}</div>`;}).join('')}`;
+  ${ICSUBS.map((s,si)=>{const its=its0.filter(i=>i.s===s);if(!its.length)return '';const allHid=its.every(i=>i.hid);
+   return `<div class="grp"><span>${esc(s)}</span><span style="white-space:nowrap"><a href="#" style="${lk}" onclick="event.preventDefault();hideSub(${si},${!allHid})">${allHid?'Tout afficher':'Tout masquer'}</a> · <a href="#" style="${lk.replace('var(--acc)','var(--bad)')}" onclick="event.preventDefault();delSub(${si})">Tout supprimer</a></span></div>
+   <div class="card" style="padding:0 14px">${its.map(it=>{const q=qTot(it.id);return `<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line);${it.hid?'opacity:.45':''}"><div class="grow" style="cursor:pointer" onclick="editItem('${it.id}')"><div style="font-weight:600;font-size:.9rem">${esc(it.n)}</div><div class="sub">${UNITS[it.u]?.[2]||esc(it.u)}${it.min?' · seuil '+fmtQ(it.min):''}${q?' · stock '+fmtQ(q):''}</div></div><button class="btn ghost sm" onclick="toggleHide('${it.id}')">${it.hid?'Afficher':'Masquer'}</button><button class="btn ghost sm" style="color:var(--bad);padding:0 8px" onclick="delItem('${it.id}')" aria-label="Supprimer ${esc(it.n)}" title="Supprimer">🗑</button></div>`;}).join('')}</div>`;}).join('')}
+  ${its0.length?`<button class="btn danger" style="margin-top:18px" onclick="delCat()">🗑 Supprimer toute la catégorie</button>`:`<p class="muted" style="margin-top:14px">Aucun article dans cette catégorie.</p>`}`;
+}
+function delSub(si){const s=ICSUBS[si];delMany(DB.items.filter(i=>i.c===S.icat&&i.s===s),`Tous les articles de « ${s} ».`);}
+function delCat(){const c=CAT[S.icat];if(c)delMany(DB.items.filter(i=>i.c===c.id),`Tous les articles de la catégorie « ${c.n} ».`);}
+function itemsDelHTML(){
+  const D=DB.items.filter(i=>i.del);
+  return `<button class="back" style="margin-top:-6px" onclick="S.icat=null;render()">← Catalogue</button><h1>Articles supprimés</h1>
+  <p class="muted" style="margin-top:4px">Ils n'apparaissent plus nulle part, mais l'historique garde leur nom. Touchez « Restaurer » pour en remettre un dans le catalogue.</p>
+  ${D.length?`<button class="btn sec" onclick="restoreItems(DB.items.filter(i=>i.del).map(i=>i.id))">Tout restaurer (${D.length})</button>
+  ${CATS.map(c=>{const its=D.filter(i=>i.c===c.id);if(!its.length)return '';return `<div class="grp"><span>${c.e} ${esc(c.n)}</span><span>${its.length}</span></div><div class="card" style="padding:0 14px">${its.map(it=>`<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><div class="grow"><div style="font-weight:600;font-size:.9rem">${esc(it.n)}</div><div class="sub">${esc(it.s)}</div></div><button class="btn ghost sm" onclick="restoreItems(['${it.id}'])">Restaurer</button></div>`).join('')}</div>`;}).join('')}`
+  :'<div class="empty"><div class="e">✅</div>Aucun article supprimé.</div>'}`;
 }
 function hideSub(si,hide){const s=ICSUBS[si];const now=Date.now();DB.items.forEach(i=>{if(!i.del&&i.c===S.icat&&i.s===s&&!!i.hid!==hide){i.hid=hide;i.up=now;}});commit();render();toast(hide?'Sous-catégorie masquée':'Sous-catégorie affichée');}
 
@@ -1864,11 +1939,12 @@ function printRec(k){doPrint(`<h1>Stock Chantier — clé de secours</h1><p>Cré
 const csvCell=v=>{v=String(v??'');return /[";\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
 const csvNum=q=>String(r3(q)).replace('.',',');
 const csv=rows=>'﻿'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
-function csvStock(){const locs=activeLocs();const rows=[['Catégorie','Sous-catégorie','Article','Unité',...locs.map(l=>l.n),'Total','Seuil alerte']];
-  DB.items.filter(it=>!it.del&&(STOCK[it.id]||it.min)).forEach(it=>rows.push([CAT[it.c]?.n||'',it.s,it.n,UNITS[it.u]?.[0]||it.u,...locs.map(l=>csvNum(qAt(it.id,l.id))),csvNum(qTot(it.id)),it.min?csvNum(it.min):'']));
+function csvStock(){const locs=activeLocs();const rows=[['Catégorie','Sous-catégorie','Article','Unité',...locs.map(l=>l.n),'Total','Seuil alerte','Dernier prix unitaire HT (€)']];
+  DB.items.filter(it=>!it.del&&(STOCK[it.id]||it.min)).forEach(it=>{const lp=lastPrice(it.id);rows.push([CAT[it.c]?.n||'',it.s,it.n,UNITS[it.u]?.[0]||it.u,...locs.map(l=>csvNum(qAt(it.id,l.id))),csvNum(qTot(it.id)),it.min?csvNum(it.min):'',lp?csvEur(lp.pr/lp.q):'']);});
   download(`stock-${today()}.csv`,csv(rows),'text/csv;charset=utf-8');toast('Fichier Excel créé ✓');}
-function csvMoves(){const rows=[['Date','Type','Article','Quantité','Unité','De','Vers','Chantier','Fournisseur','N° bon','Note','Annulé']];
-  DB.moves.slice().sort((a,b)=>(a.d||'').localeCompare(b.d||'')||a.ts-b.ts).forEach(m=>{const it=ITEM[m.i]||{};rows.push([m.d,MT[m.t][0],it.n||'',csvNum(m.t==='adj'?m.q:m.q),UNITS[it.u]?.[0]||'',LOC[m.fr]?.n||'',LOC[m.to]?.n||'',CH[m.ch]?.n||'',m.sup||'',m.ref||'',m.no||'',m.del?'oui':'']);});
+const csvEur=v=>v>0?String(r2(v)).replace('.',','):'';
+function csvMoves(){const rows=[['Date','Type','Article','Quantité','Unité','Prix HT (€)','Prix unitaire HT (€)','De','Vers','Chantier','Fournisseur','N° bon','Note','Annulé']];
+  DB.moves.slice().sort((a,b)=>(a.d||'').localeCompare(b.d||'')||a.ts-b.ts).forEach(m=>{const it=ITEM[m.i]||{};rows.push([m.d,MT[m.t][0],it.n||'',csvNum(m.q),UNITS[it.u]?.[0]||'',csvEur(m.pr),m.pr>0&&m.q>0?csvEur(m.pr/m.q):'',LOC[m.fr]?.n||'',LOC[m.to]?.n||'',CH[m.ch]?.n||'',m.sup||'',m.ref||'',m.no||'',m.del?'oui':'']);});
   download(`mouvements-${today()}.csv`,csv(rows),'text/csv;charset=utf-8');toast('Fichier Excel créé ✓');}
 function exportHTML(){
   return `<h1>Imprimer & exporter</h1>
@@ -1884,7 +1960,7 @@ function settingsHTML(){
   return `<h1>Réglages</h1>
   <div class="card" style="margin-top:14px"><label style="margin-top:0">Nom de l'entreprise</label><input value="${esc(DB.cfg.company||'')}" placeholder="Affiché sur les impressions" onchange="DB.cfg.company=this.value.trim();DB.cfg.up=Date.now();commit();renderNav();toast('Enregistré ✓')">
    <label>Apparence</label><div class="seg" style="margin-bottom:0">${[['auto','Auto'],['light','Clair'],['dark','Sombre']].map(([v,n])=>`<button class="${CFG.theme===v?'on':''}" onclick="CFG.theme='${v}';saveCfg();applyTheme();render()">${n}</button>`).join('')}</div></div>
-  <div class="card"><h3>Installer l'appli</h3><ol class="steps"><li><b>iPhone</b> : ouvrir le lien dans Safari › bouton Partager › « Sur l'écran d'accueil ».</li><li><b>Android</b> : Chrome › menu ⋮ › « Ajouter à l'écran d'accueil » / « Installer l'application ».</li><li><b>Ordinateur</b> : Chrome ou Edge › icône d'installation à droite de la barre d'adresse.</li></ol>
+  <div class="card"><h3>Installer l'appli</h3><ol class="steps"><li><b>iPhone</b> : ouvrir le lien dans Safari › bouton Partager › « Sur l'écran d'accueil ».</li><li><b>Android</b> : Chrome › menu ⋮ › « Ajouter à l'écran d'accueil » / « Installer l'application ».</li><li><b>Ordinateur</b> : Chrome › menu ⋮ › « Caster, enregistrer et partager » › « Créer un raccourci » (cocher « Ouvrir dans une fenêtre »), ou simplement un favori ☆. Toujours le même navigateur.</li></ol>
   <p class="sub">Ouvrez toujours l'appli depuis son icône : c'est là que sont vos données.</p></div>`;
 }
 function helpHTML(){
@@ -1894,9 +1970,11 @@ function helpHTML(){
   ${sec('➕ J\'achète / je reçois','Onglet <b>Entrée</b> : choisissez où le matériel est rangé (dépôt, camion…), ajoutez les articles et les quantités, validez. Livré directement sur un chantier ? Choisissez « Direct sur chantier ».')}
   ${sec('➖ J\'utilise du matériel','Onglet <b>Sortie</b> › « Pour un chantier » : choisissez le chantier et d\'où vient le matériel. Pour charger le camion depuis le dépôt : « Transfert ». Casse ou vol : « Perte / casse ».')}
   ${sec('↩ Il reste du matériel','<b>Entrée</b> › « Retour de chantier » : le surplus revient dans le stock et est déduit du chantier.')}
+  ${sec('💶 Prix d\'achat','Dans <b>Entrée</b>, sous chaque article, indiquez le <b>prix HT payé pour la quantité reçue</b> (facultatif) : l\'appli calcule le prix à l\'unité. La facture arrive plus tard ? Plus › Historique › « ＋ Prix » sur l\'entrée. La fiche de l\'article montre le dernier prix, le prix moyen et la comparaison entre fournisseurs.')}
   ${sec('🏗️ Chantiers','Chaque chantier montre tout le matériel utilisé (sorties + livraisons − retours). « 🖨️ Récapitulatif » pour l\'imprimer ou le garder en PDF.')}
   ${sec('📋 Le stock ne correspond pas','Plus › <b>Inventaire</b> : comptez et saisissez le réel, l\'appli corrige les écarts. Pour un seul article : sa fiche › « ✎ Corriger ».')}
   ${sec('⚠️ Ne jamais manquer','Plus › Alertes › <b>Régler les seuils</b>. Les articles sous le seuil apparaissent sur l\'accueil, et la liste peut être envoyée au fournisseur.')}
+  ${sec('🗑 Supprimer des articles','Un article : touchez-le › « Supprimer l\'article ». Beaucoup d\'un coup : Plus › Articles & catalogue › une catégorie › « Tout supprimer » sur une sous-catégorie, ou « Supprimer toute la catégorie ». Supprimé par erreur ? Plus › Articles & catalogue › <b>Articles supprimés</b> › « Restaurer ».')}
   ${sec('↶ Une erreur ?','Juste après une saisie, touchez « Annuler » dans le bandeau noir. Plus tard : Plus › Historique › « Annuler » sur le mouvement.')}
   ${sec('🔄 Téléphone + ordinateur','Plus › <b>Synchronisation</b> › « Activer », puis « Ajouter un appareil » : un code à usage unique relie l\'ordinateur. Ensuite tout se met à jour tout seul en quelques secondes, dans les deux sens. Sans réseau, l\'appli continue de marcher et rattrape plus tard.')}
   ${sec('🔐 Sécurité et sauvegardes','Tout est chiffré avec votre code. Sans code ni clé de secours, personne ne peut lire les données — pas même nous. <b>Faites une sauvegarde chaque semaine</b> (Plus › Sauvegarde) et envoyez-la-vous par mail : si le téléphone est perdu, volé ou cassé, vous récupérez tout.')}`;
